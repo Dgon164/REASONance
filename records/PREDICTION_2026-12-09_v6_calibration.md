@@ -711,3 +711,16 @@ P2. v6.12x, text_page: focus() runs on frames 1-7 (7 open unknowns,
     16 frames rebuilt.
 P3. The other 18 records are equal to v6.11x.
 P4. Something no prediction names.
+
+================================================================
+Note added 22:55, after Turtle's ruling on text_page
+================================================================
+Several predictions above (Q3, N5, P2) call the frame-0 node of
+text_page a "listing". That word carried a wrong reading of mine.
+Turtle: "1,012 < 1,024. this is exactly what i want. so the report
+is wrong. that is decompositional structures. having the same gene
+show up twice in dna is rare and small but extremely significant
+and we cant dismiss that."
+The node is a decomposition: text line 2 is text line 1 with 67 of
+its 512 bits changed. The predictions are left as they were written.
+The predicted numbers were right.
