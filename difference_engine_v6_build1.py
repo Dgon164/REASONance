@@ -1,0 +1,613 @@
+# ============================================================
+# THE DIFFERENCE ENGINE v6.0 -- first build, 2026-12-09
+# Information detection by ablative rebuilding.
+# Substrate: append-only bitstream. No semantic primitives.
+# Acceptance: native-grain bit-exact regeneration + compression.
+#
+# Built from the v6.0 pseudocode Turtle passed in. Section numbers
+# follow that pseudocode. v4.x is a different file and is untouched.
+#
+# AS WRITTEN IN THE PSEUDOCODE: enums, content addressing, data
+# structures, bit log, store, records, generate dispatch, the three
+# acceptance tests, residual, break routing, comparison test, status
+# life cycle read by matching, export of tree and waiting register,
+# main loop order, calibration specimens.
+#
+# CLAUDE'S FILLS FOR THE [CORE] STUBS (each one is a decision of mine):
+#   - one log element = one bit; bytes enter most significant bit first
+#   - perceive: fixed frames of FRAME bits (chunking is NOT searched)
+#   - description length: one serialized character against one bit,
+#     as the pseudocode compares them
+#   - operator 'point' (ones at listed positions) for one-off events
+#   - detect_structure: const -> smallest exact lag -> few points ->
+#     one level of "best lag, then structure in the residual"
+#   - focus: native-grain lag sweep; on failure the span widens back
+#     to the first unresolved placeholder ("hunt: widen")
+#   - context_matches: every standing hypothesis tries every frame
+#   - interrogate: bind and sharpen only
+#
+# NOT BUILT IN THIS VERSION: coarse (downsampled) views, deterministic
+# and stochastic channels, the difference-depth loop past one residual
+# level, forward chaining (deduce), the rebuild branch of placeholder
+# interrogation, superposition decomposition in the comparison test.
+# ============================================================
+from dataclasses import dataclass, field
+from hashlib import sha256
+import json, random, sys, time
+
+FRAME = 1024               # bits per frame (Claude's starting choice)
+RESIDUAL_DEPTH = 1         # levels of "structure in the residual"
+
+
+# ------------------------------------------------------------
+# 0. ENUMS
+# ------------------------------------------------------------
+class Status:
+    ACTIVE = 'ACTIVE'
+    BOUNDED = 'BOUNDED'
+    IN_COMPARISON = 'IN_COMPARISON'
+    RETIRED = 'RETIRED'
+
+
+class ChannelKind:
+    DETERMINISTIC = 'DETERMINISTIC'
+    STOCHASTIC = 'STOCHASTIC'
+    ONE_OFF = 'ONE_OFF'
+
+
+# ------------------------------------------------------------
+# 1. CONTENT ADDRESSING (stable; no builtin hash)
+# ------------------------------------------------------------
+def content_address(bits) -> str:
+    canonical = json.dumps({'bits': list(bits)}, sort_keys=True)
+    return sha256(canonical.encode()).hexdigest()
+
+
+# ------------------------------------------------------------
+# 2. DATA STRUCTURES
+# ------------------------------------------------------------
+@dataclass(frozen=True)
+class Span:
+    start: int
+    length: int
+
+
+@dataclass
+class Frame:
+    span: Span
+    signature: str
+    role: str
+
+
+@dataclass
+class Structure:
+    op: str
+    params: dict = field(default_factory=dict)
+    children: list = field(default_factory=list)
+
+
+@dataclass
+class Ledger:
+    confirmations: int = 0
+    breaks: list = field(default_factory=list)
+    last_verified: int = 0
+
+
+@dataclass
+class Hypothesis:
+    id: str
+    structure: Structure
+    context_sig: str
+    evidence: list = field(default_factory=list)     # Span references
+    ledger: Ledger = field(default_factory=Ledger)
+    status: str = Status.ACTIVE
+    parent_id: str = None
+    channels: list = field(default_factory=list)
+    boundaries: list = field(default_factory=list)
+
+
+@dataclass
+class Channel:
+    id: str
+    kind: str
+    mechanism: Structure
+    support: set = None
+    bound: int = None
+    span: Span = None
+
+
+@dataclass
+class Constraint:
+    requirement: object
+    provenance: str
+
+
+@dataclass
+class Placeholder:
+    id: str
+    required_by: str
+    constraints: list = field(default_factory=list)
+    bracket: object = None            # the open bracket IS the shape
+    status: str = 'UNRESOLVED'
+    resolved_as: str = None
+
+
+@dataclass
+class Record:
+    kind: str
+    target: object
+    index: int
+
+
+# ------------------------------------------------------------
+# 3. BIT LOG & STORE
+# ------------------------------------------------------------
+class BitLog:
+    """Append-only. The evidence base. Everything else is a view."""
+    def __init__(self):
+        self.bits = bytearray()          # one element = one bit (0 or 1)
+
+    def append(self, bits):
+        self.bits.extend(bits)
+
+    def read(self, span: Span):
+        return bytes(self.bits[span.start: span.start + span.length])
+
+
+class Store:
+    def __init__(self):
+        self.records = {}
+        self.hypotheses = {}
+        self.channels = {}
+        self.placeholders = {}
+        self.waiting = []
+        self.bench = []
+        self.lineage = []
+
+
+def log_record(store, name, kind, target, index):
+    store.records.setdefault(name, []).append(Record(kind, target, index))
+
+
+# ------------------------------------------------------------
+# 4. STRUCTURES & OPERATOR BASIS (extensible)
+# ------------------------------------------------------------
+def serialize(s: Structure):
+    return {'op': s.op, 'params': s.params, 'children': [serialize(c) for c in s.children]}
+
+
+def generate(structure: Structure, span: Span, log: BitLog):
+    return BASIS[structure.op].generate(structure, span, log)
+
+
+def description_length(structure: Structure) -> int:
+    return len(json.dumps(serialize(structure), sort_keys=True))
+
+
+class ConstOp:
+    def generate(self, s, span, log):
+        return bytes([s.params['bit']]) * span.length
+
+
+class PeriodOp:
+    def generate(self, s, span, log):
+        motif, phase = s.params['motif'], s.params['phase']
+        m = len(motif)
+        return bytes(1 if motif[(span.start + i + phase) % m] == '1' else 0
+                     for i in range(span.length))
+
+
+class XorOp:
+    def generate(self, s, span, log):
+        parts = [generate(c, span, log) for c in s.children]
+        return bytes(x ^ y for x, y in zip(parts[0], parts[1]))
+
+
+class PointOp:
+    """Ones at listed absolute positions; zero elsewhere. (Claude's
+    operator, for a one-off event.)"""
+    def generate(self, s, span, log):
+        out = bytearray(span.length)
+        for p in s.params['at']:
+            if span.start <= p < span.start + span.length:
+                out[p - span.start] = 1
+        return bytes(out)
+
+
+BASIS = {'const': ConstOp(), 'period': PeriodOp(), 'xor': XorOp(), 'point': PointOp()}
+
+
+# ------------------------------------------------------------
+# 5. ACCEPTANCE TESTS (native grain, exact, compressive)
+# ------------------------------------------------------------
+def regenerates_exactly(structure, spans, log) -> bool:
+    return all(generate(structure, sp, log) == log.read(sp) for sp in spans)
+
+
+def compresses(structure, spans) -> bool:
+    return description_length(structure) < sum(sp.length for sp in spans)
+
+
+def accept_native(structure, spans, log) -> bool:
+    return regenerates_exactly(structure, spans, log) and compresses(structure, spans)
+
+
+def residual(structure, span, log):
+    pred = generate(structure, span, log)
+    actual = log.read(span)
+    return bytes(p ^ a for p, a in zip(pred, actual))
+
+
+# ------------------------------------------------------------
+# [CORE fill] DETECTION on a run of bits that starts at `start`
+# ------------------------------------------------------------
+def lag_energy(bits):
+    """Residual energy of the lag XOR at every lag 1..n/2 (the
+    alignment primitive on bits): how many positions differ."""
+    n = len(bits)
+    x = int(''.join('1' if b else '0' for b in bits), 2) if n else 0
+    out = {}
+    for L in range(1, n // 2 + 1):
+        d = (x ^ (x >> L)) & ((1 << (n - L)) - 1)
+        out[L] = bin(d).count('1')
+    return out
+
+
+def smallest_exact_lag(bits):
+    n = len(bits)
+    for L in range(1, n // 2 + 1):
+        if bits[L:] == bits[:n - L]:
+            return L
+    return None
+
+
+def period_structure(bits, start, L):
+    motif = ''.join('1' if b else '0' for b in bits[:L])
+    return Structure('period', {'motif': motif, 'phase': (-start) % L})
+
+
+def detect_structure(bits, start, depth=0):
+    """Returns a Structure that regenerates `bits` exactly and is
+    smaller than them, or None."""
+    n = len(bits)
+    span = Span(start, n)
+    if n == 0:
+        return None
+    # const
+    if bits.count(bits[0]) == n:
+        s = Structure('const', {'bit': bits[0]})
+        return s if compresses(s, [span]) else None
+    # period: the smallest lag whose lag XOR is zero
+    L = smallest_exact_lag(bits)
+    if L is not None:
+        s = period_structure(bits, start, L)
+        if compresses(s, [span]):
+            return s
+    # a few points
+    ones = [start + i for i, b in enumerate(bits) if b]
+    s = Structure('point', {'at': ones})
+    if compresses(s, [span]):
+        return s
+    # one level down: best lag, then structure in the residual
+    if depth < RESIDUAL_DEPTH and n >= 4:
+        en = lag_energy(bits)
+        best = min(en, key=lambda k: (en[k], k))
+        T = period_structure(bits, start, best)
+        pred = BASIS['period'].generate(T, span, None)
+        R = bytes(p ^ a for p, a in zip(pred, bits))
+        X = detect_structure(R, start, depth + 1)
+        if X is not None:
+            s = Structure('xor', {}, [T, X])
+            if compresses(s, [span]):
+                return s
+    return None
+
+
+# ------------------------------------------------------------
+# 6. FOCUS (native-grain sweep; widen when a frame shows nothing)
+# ------------------------------------------------------------
+def mint_placeholder(engine, bracket, required_by):
+    pid = '?%s_%d' % (required_by, len(engine.store.placeholders))
+    sp = bracket['span']
+    ph = Placeholder(
+        id=pid, required_by=required_by,
+        constraints=[Constraint('regenerates bits %d..%d exactly' % (sp[0], sp[0] + sp[1] - 1), 'acceptance'),
+                     Constraint('is described in fewer than %d characters' % sp[1], 'acceptance')],
+        bracket=bracket)
+    engine.store.placeholders[pid] = ph
+    engine.store.bench.append(('unresolved bracket', sp))
+    log_record(engine.store, pid, 'PLACEHOLDER', bracket, sp[0])
+    return ph
+
+
+def focus(engine, span: Span):
+    bits = engine.log.read(span)
+    T = detect_structure(bits, span.start)
+    if T is not None and accept_native(T, [span], engine.log):
+        return T, span
+    # hunt: widen back to the first unresolved placeholder
+    open_ph = [p for p in engine.store.waiting if p.status == 'UNRESOLVED']
+    if open_ph:
+        s0 = min(p.bracket['span'][0] for p in open_ph)
+        wide = Span(s0, span.start + span.length - s0)
+        Tw = detect_structure(engine.log.read(wide), wide.start)
+        if Tw is not None and accept_native(Tw, [wide], engine.log):
+            return Tw, wide
+    en = lag_energy(bits)
+    best = min(en, key=lambda k: (en[k], k))
+    bracket = {'span': (span.start, span.length),
+               'ruled_out': ['const', 'exact period up to %d' % (span.length // 2), 'a short list of points',
+                             'best lag plus a structured residual'],
+               'best_lag': best, 'residual_energy_at_best_lag': en[best],
+               'ones': sum(bits)}
+    return mint_placeholder(engine, bracket, required_by='focus'), span
+
+
+# ------------------------------------------------------------
+# 7. BREAK HANDLING (signal, not execution)
+# ------------------------------------------------------------
+def quarantine_one_off(engine, X, span, hyp):
+    cid = 'CH_%d' % len(engine.store.channels)
+    ch = Channel(id=cid, kind=ChannelKind.ONE_OFF, mechanism=X, span=span)
+    engine.store.channels[cid] = ch
+    hyp.channels.append(ch)
+    log_record(engine.store, hyp.id, 'ONE_OFF', cid, span.start)
+    return ch
+
+
+def accept_channel(ch, R, engine) -> bool:
+    if ch.kind == ChannelKind.ONE_OFF:
+        return compresses(ch.mechanism, [ch.span])
+    return False                      # other kinds: not built in this version
+
+
+def handle_break(engine, hyp, span, actual):
+    log_record(engine.store, hyp.id, 'BREAK', (span.start, span.length), span.start)
+    hyp.ledger.breaks.append(span)
+    R = residual(hyp.structure, span, engine.log)
+    # 1. Seek structure in the residual FIRST.
+    X = detect_structure(R, span.start)
+    if X is not None and compresses(X, [span]):
+        # out-of-sample test needs later evidence; none exists at the break
+        quarantine_one_off(engine, X, span, hyp)
+        hyp.status = Status.BOUNDED
+        return hyp
+    # 2. Channels other than one-off: not built in this version.
+    # 3. Comparison test.
+    C = detect_structure(actual, span.start)
+    return comparison_test(engine, hyp, [C] if C is not None else [], span)
+
+
+# ------------------------------------------------------------
+# 8. COMPARISON TEST (supersede / compete / fail)
+# ------------------------------------------------------------
+def spans_regenerated(structure, engine):
+    return {sp for sp in engine.frames if generate(structure, sp, engine.log) == engine.log.read(sp)}
+
+
+def comparison_test(engine, incumbent, challengers, break_evidence):
+    a = spans_regenerated(incumbent.structure, engine) if incumbent else set()
+    for challenger in challengers:
+        b = spans_regenerated(challenger, engine)
+        if b >= a and break_evidence in b:
+            hid = engine.new_hypothesis(challenger, [sp for sp in engine.frames if sp in b])
+            if incumbent:
+                incumbent.status = Status.RETIRED
+                engine.store.lineage.append((incumbent.id, hid))
+                engine.store.hypotheses[hid].parent_id = incumbent.id
+                log_record(engine.store, incumbent.id, 'SUPERSEDED', hid, break_evidence.start)
+            return engine.store.hypotheses[hid]                      # SUPERSEDE
+        if not (b <= a):
+            hid = engine.new_hypothesis(challenger, [sp for sp in engine.frames if sp in b])
+            if incumbent:
+                incumbent.status = Status.BOUNDED
+                incumbent.boundaries.append((break_evidence.start, hid))
+                log_record(engine.store, incumbent.id, 'BOUNDARY', hid, break_evidence.start)
+            return 'BOTH'                                            # COMPETE -> partition
+        log_record(engine.store, 'discard', 'DISCARD', serialize(challenger), break_evidence.start)   # FAIL
+    engine.store.bench.append(('break', (break_evidence.start, break_evidence.length)))
+    if incumbent:
+        incumbent.status = Status.BOUNDED
+    return incumbent
+
+
+# ------------------------------------------------------------
+# 11. PLACEHOLDER INTERROGATION (bind / sharpen)
+# ------------------------------------------------------------
+def interrogate(engine, ph, candidate_id):
+    cand = engine.store.hypotheses[candidate_id]
+    sp = Span(*ph.bracket['span'])
+    R = residual(cand.structure, sp, engine.log)          # reduce: run it on the hole
+    missing = sum(R)
+    if missing:
+        ph.constraints.append(Constraint('not %s (%d of %d bits wrong)' % (cand.structure.op, missing, sp.length),
+                                         candidate_id))                    # sharpen
+        return 'UNRESOLVED'
+    ph.status, ph.resolved_as = 'RESOLVED', candidate_id                  # bind
+    if sp not in cand.evidence:
+        cand.evidence.append(sp)
+    log_record(engine.store, ph.id, 'RESOLVED', candidate_id, sp.start)
+    return 'RESOLVED'
+
+
+# ------------------------------------------------------------
+# 13. EXPORT (knowledge + structured ignorance)
+# ------------------------------------------------------------
+def compile_knowledge_tree(store):
+    def walk(h):
+        s = serialize(h.structure)
+        return {'id': h.id, 'structure': s, 'status': h.status,
+                'ledger': {'confirmations': h.ledger.confirmations, 'breaks': len(h.ledger.breaks)},
+                'channels': [c.id for c in h.channels],
+                'children': [walk(c) for c in store.hypotheses.values() if c.parent_id == h.id]}
+    return [walk(h) for h in store.hypotheses.values() if h.parent_id is None]
+
+
+def export_waiting_register(store):
+    return [{'id': ph.id, 'required_by': ph.required_by,
+             'shape': [c.requirement for c in ph.constraints], 'bracket': ph.bracket}
+            for ph in store.waiting if ph.status == 'UNRESOLVED']
+
+
+# ------------------------------------------------------------
+# 14. MAIN ENGINE LOOP
+# ------------------------------------------------------------
+class Engine:
+    def __init__(self):
+        self.log = BitLog()
+        self.store = Store()
+        self.frames = []                 # spans seen, in order
+
+    def new_hypothesis(self, structure, evidence):
+        hid = 'HYP_%d' % len(self.store.hypotheses)
+        sig = content_address(self.log.read(evidence[0])) if evidence else ''
+        self.store.hypotheses[hid] = Hypothesis(id=hid, structure=structure, context_sig=sig,
+                                                evidence=list(evidence))
+        log_record(self.store, hid, 'PROPOSED', serialize(structure), evidence[0].start if evidence else 0)
+        return hid
+
+    def perceive(self, bits):
+        """[CORE fill] fixed frames of FRAME bits. Chunking is not searched."""
+        for i in range(0, len(bits), FRAME):
+            chunk = bits[i:i + FRAME]
+            span = Span(len(self.log.bits), len(chunk))
+            self.log.append(chunk)
+            self.frames.append(span)
+            yield Frame(span=span, signature=content_address(chunk), role='frame')
+
+    def get_matching(self, frame):
+        return [h for h in self.store.hypotheses.values()
+                if h.status in (Status.ACTIVE, Status.BOUNDED, Status.IN_COMPARISON)]
+
+    def run(self, bits):
+        for frame in self.perceive(bits):
+            active = self.get_matching(frame)
+            if active:
+                for hyp in active:
+                    pred = generate(hyp.structure, frame.span, self.log)
+                    actual = self.log.read(frame.span)
+                    if pred == actual:
+                        hyp.ledger.confirmations += 1
+                        hyp.ledger.last_verified = frame.span.start
+                        hyp.evidence.append(frame.span)
+                    else:
+                        handle_break(self, hyp, frame.span, actual)
+            else:
+                T, covered = focus(self, frame.span)
+                if isinstance(T, Placeholder):
+                    self.store.waiting.append(T)
+                else:
+                    ev = [sp for sp in self.frames if covered.start <= sp.start
+                          and sp.start + sp.length <= covered.start + covered.length]
+                    hid = self.new_hypothesis(T, ev)
+                    for ph in self.store.waiting:               # the register is read
+                        if ph.status == 'UNRESOLVED':
+                            interrogate(self, ph, hid)
+        return compile_knowledge_tree(self.store), export_waiting_register(self.store)
+
+    def rebuild(self):
+        """Run every stored structure forward and compare with the log.
+        Returns (bits rebuilt exactly, bits in the log)."""
+        ok = 0
+        for sp in self.frames:
+            actual = self.log.read(sp)
+            for h in self.store.hypotheses.values():
+                if h.status == Status.RETIRED:
+                    continue
+                pred = bytearray(generate(h.structure, sp, self.log))
+                for ch in h.channels:
+                    if ch.span == sp:
+                        x = generate(ch.mechanism, sp, self.log)
+                        pred = bytearray(p ^ q for p, q in zip(pred, x))
+                if bytes(pred) == actual:
+                    ok += sp.length
+                    break
+        return ok, len(self.log.bits)
+
+
+# ------------------------------------------------------------
+# 15. CALIBRATION (specimens of known structure)
+# ------------------------------------------------------------
+def to_bits(data: bytes):
+    return bytes((byte >> (7 - k)) & 1 for byte in data for k in range(8))
+
+
+def interleave(a, b):
+    return bytes(x for pair in zip(a, b) for x in pair)
+
+
+def xor_streams(a, b):
+    return bytes(x ^ y for x, y in zip(a, b))
+
+
+def flip(data, pos):
+    d = bytearray(data)
+    d[pos] ^= 0x80
+    return bytes(d)
+
+
+def random_bytes(n, seed=0):
+    r = random.Random(seed)
+    return bytes(r.getrandbits(8) for _ in range(n))
+
+
+def long_period_bits(motif_len=1500, total=16384, seed=1):
+    r = random.Random(seed)
+    motif = bytes(r.getrandbits(1) for _ in range(motif_len))
+    return bytes(motif[i % motif_len] for i in range(total))
+
+
+SPECIMENS = {
+    'constant':     lambda: to_bits(b'\x00' * 4096),
+    'periodic':     lambda: to_bits(b'\xa5' * 2048),
+    'interleaved':  lambda: to_bits(interleave(b'\xf0' * 1024, b'\x0f' * 1024)),
+    'xor_composed': lambda: to_bits(xor_streams(b'\xcc' * 1024, b'\xaa' * 1024)),
+    'single_flip':  lambda: to_bits(flip(b'\x00' * 4096, pos=2048)),
+    'random_noise': lambda: to_bits(random_bytes(4096)),            # must bench, not hallucinate
+    'long_period':  lambda: long_period_bits(),                     # Claude's: a placeholder resolved later
+}
+
+
+def short(s):
+    d = serialize(s)
+    if d['op'] == 'period':
+        m = d['params']['motif']
+        return 'period, motif %d bits%s' % (len(m), (' ' + m) if len(m) <= 16 else '')
+    if d['op'] == 'const':
+        return 'const %d' % d['params']['bit']
+    if d['op'] == 'point':
+        return 'point at %s' % d['params']['at']
+    return d['op'] + '(' + ', '.join(short(c) for c in s.children) + ')'
+
+
+def calibrate():
+    report = {}
+    for name, gen in SPECIMENS.items():
+        e = Engine()
+        t0 = time.time()
+        tree, waiting = e.run(gen())
+        ok, total = e.rebuild()
+        st = e.store
+        desc = sum(description_length(h.structure) for h in st.hypotheses.values() if h.status != Status.RETIRED) \
+            + sum(description_length(c.mechanism) for c in st.channels.values())
+        report[name] = {
+            'bits': total, 'frames': len(e.frames),
+            'hypotheses': [{'id': h.id, 'structure': short(h.structure), 'status': h.status,
+                            'confirmations': h.ledger.confirmations, 'breaks': len(h.ledger.breaks),
+                            'frames_of_evidence': len(h.evidence)} for h in st.hypotheses.values()],
+            'channels': [{'id': c.id, 'kind': c.kind, 'mechanism': short(c.mechanism),
+                          'span': (c.span.start, c.span.length)} for c in st.channels.values()],
+            'placeholders_minted': len(st.placeholders),
+            'placeholders_resolved': sum(1 for p in st.placeholders.values() if p.status == 'RESOLVED'),
+            'waiting_register_exported': len(waiting),
+            'first_waiting_entry': waiting[0] if waiting else None,
+            'bench': len(st.bench),
+            'bits_rebuilt_exactly': ok,
+            'description_characters': desc,
+            'seconds': round(time.time() - t0, 2),
+        }
+    return report
+
+
+if __name__ == '__main__':
+    print(json.dumps(calibrate(), indent=1))
