@@ -724,3 +724,447 @@ and we cant dismiss that."
 The node is a decomposition: text line 2 is text line 1 with 67 of
 its 512 bits changed. The predictions are left as they were written.
 The predicted numbers were right.
+
+================================================================
+v6.13 -- written 2026-12-09 23:25, before the build is run
+================================================================
+What the run tries to learn: what the engine expects of the next
+frame from what it holds, and how far that is from the frame that
+comes.
+
+v6.13 = v6.12x + change 35 (deduce, and the overlay comparison).
+Turtle: "deduce is just the frame decomposition rebuild but
+timestep +1 instead of now." "you basically just do an overlay and
+do a bit comparison there."
+Each root node writes the frame it expects next (the node, and a
+DETERMINISTIC sighting when one is due). When the frame comes it is
+laid over the expected frame and the bits are compared. One DEDUCED
+line per root per frame. Nothing else is changed.
+Machine limits: none set. 16 specimens and 8 pictures, once, on
+yggdrasil.
+
+D1. Nothing else changes. With the DEDUCED lines and the two new
+    counters taken out, 24 of 24 records are equal to v6.12x.
+D2. random_noise: no node, so no expected frame. 0 DEDUCED lines.
+D3. One node, and every later frame comes as expected:
+    constant 31 of 31, periodic 15 of 15, interleaved 15,
+    xor_composed 7, stripes_vertical 15, text_same_line 15,
+    true_xor_composed 15, two_descriptions 15, checkerboard 14,
+    long_period 13, late_long_period 5.
+D4. single_flip: 31 expected frames, 30 exact. Frame 16: 1 bit
+    present but not expected.
+    irregular_flips: 31, 25 exact. 6 frames with 1 bit present but
+    not expected. No sighting is ever due (STOCHASTIC).
+    regular_flips: 31, 26 exact. Flips 1 to 5 (frames 2, 6, 10, 14,
+    18): 1 bit present but not expected. Flips 6, 7, 8 (frames 22,
+    26, 30): the sighting is due and the frame comes exactly as
+    expected.
+D5. stamps: 15, 7 exact. 7 frames with 24 bits present but not
+    expected, frame 14 with 48. No sighting is ever due.
+D6. bars: the engine knows WHEN, not WHERE. 15 expected frames,
+    1 exact (frame 1). Frames 2-6: 8 bits not expected. A bar is
+    due in frame 7 and is written at the place of the bar of
+    frame 6: 8 expected but absent, 8 present but not expected.
+    A bar is due in frame 8 and none comes: 8 absent. Frames 9-13:
+    16 not expected. Frame 14: 16 absent, 16 not expected.
+    Frame 15: 16 absent.
+    tall_bars: 15, 8 exact. Frames 2-6: 24 not expected. Frame 7:
+    24 absent, 24 not expected. Frame 8: 24 absent.
+D7. text_page: one node. 15 expected frames; each is text line 1
+    two times. None exact. Bits that differ, frames 1 to 15:
+    211, 218, 251, 213, 218, 204, 217, 161, 237, 186, 195, 167,
+    188, 176, 196.
+D8. Several nodes: each root writes its own expected frame.
+    sphinx: HYP_0 exact in 8 of 23 (frames 1-7, and frame 21 where
+    its sighting is due and is continued). HYP_1 8 of 15 (frames
+    9-15 and 21). HYP_2 3 of 3. A root that misses, misses by
+    about half the bits (400 to 620 of 1,024).
+    lion_human_horse: HYP_0 7 of 23, HYP_1 7 of 15, HYP_2 7 of 7.
+    sphinx_uneven: HYP_0 7 of 31, HYP_1 17 of 23, HYP_2 1 of 5.
+    No sighting is ever due (STOCHASTIC).
+    line_twice: HYP_0 8 of 15 (frames 1-7, and frame 13 where its
+    sighting is due). HYP_1 3 of 3.
+    two_descriptions_flip: 14 of 15. Frame 8: 1 bit differs.
+D9. Something no prediction names.
+
+================================================================
+v6.13c, v6.14, v6.14x -- written 2026-12-09 23:50, before any of
+the three is built or run
+================================================================
+What the runs try to learn: what the two sent changes do, each one
+alone.
+
+v6.13c = v6.13 + change 36 as sent: one count per signature
+         (a set of frame starts per signature). Speed only.
+v6.14  = v6.13c + change 37 as sent: the overlay feeds the engine.
+         An exact frame is logged PREDICTION_CONFIRMED. On a miss
+         the XOR of the expected frame and the frame that came goes
+         to handle_break(). The rest of the main loop is unchanged.
+v6.14x = v6.13c + change 37x, the form of Claude: a root whose
+         expected frame held a due sighting, and came exactly,
+         records that sighting also when another root rebuilds the
+         frame. Nothing is done on a miss beyond the DEDUCED line.
+Machine limits: none set. Each runs once on yggdrasil, 16 specimens
+and 8 pictures.
+
+v6.13c
+C1. 24 of 24 records are equal to v6.13.
+
+v6.14, as sent
+S1. With the DEDUCED and PREDICTION_CONFIRMED lines and the two
+    counters taken out, 12 of 24 records are equal to v6.13c: the
+    11 one-node specimens (constant, periodic, interleaved,
+    xor_composed, stripes_vertical, text_same_line,
+    true_xor_composed, two_descriptions, checkerboard, long_period,
+    late_long_period) and random_noise.
+S2. When no root rebuilds a frame, every miss is handled twice:
+    once by the new overlay step, once by the unchanged break step.
+    Each sighting gets two channels with one signature in one frame.
+S3. No channel is DETERMINISTIC anywhere. The list of places holds
+    each place twice, so the steps are not even. No sighting is ever
+    due. regular_flips: flips 6, 7, 8 are not expected (23 of 31
+    exact; v6.13: 26).
+S4. Two equal channels in one frame cancel in rebuild(). Frames
+    rebuilt: single_flip 31 of 32, irregular_flips 26 of 32,
+    regular_flips 24 of 32, two_descriptions_flip 15 of 16,
+    stamps 8 of 16, bars 4 of 16, tall_bars 10 of 16, text_page
+    1 of 16. sphinx, sphinx_uneven, lion_human_horse, line_twice
+    stay full.
+S5. A root takes a break in every frame it misses, also when
+    another root rebuilds the frame. lion_human_horse: lion node
+    18 breaks (v6.13: 2), human node 9 (v6.13: 1).
+S6. text_page goes back to the v6.12 form. The overlay step gives
+    the frame-0 node the break at frame 1 and it stands. focus()
+    does not run again: 0 unknowns minted. 30 breaks on the node,
+    28 entries on the bench.
+S7. sphinx: 26 channels (v6.13: 10), none DETERMINISTIC. The sphinx
+    node is still made at frame 20.
+S8. Something no prediction names.
+
+v6.14x
+X1. 22 of 24 records are equal to v6.13c. Only sphinx and
+    line_twice differ.
+X2. sphinx: the lion node and the human node keep their sighting
+    at frames 21, 22, 23. Exact frames: lion node 10 of 23 (v6.13:
+    8), human node 10 of 15 (v6.13: 8), sphinx node 3 of 3.
+    16 channels, all DETERMINISTIC. 24 of 24 frames rebuilt.
+X3. line_twice: the first node keeps its sighting at frames 13, 14,
+    15. Exact: 10 of 15 (v6.13: 8). 8 channels (v6.13: 5).
+X4. Something no prediction names.
+
+Time measure (machine, a made-up stream that is in no specimen
+set: zeros, one flipped bit in every frame, places from a fixed
+random list; 150, 300 and 600 frames; v6.13 and v6.13c)
+T1. v6.13: when the frames double, the time grows about 8 times.
+T2. v6.13c is faster, but not flat: when the frames double, its
+    time grows about 4 times. evaluate_channels(), the secondary
+    loop and deduce() still walk every channel in every frame.
+
+================================================================
+v6.15 (as sent), its steps, and v6.15x (ARM) -- written 2026-12-10
+09:25, before any of them is built or run
+================================================================
+What the runs try to learn: what each sent change does alone, and
+whether Turtle's proposal (direct lookups, serial and sample
+reprocessing in place of all permutations) makes the time per
+frame flat.
+
+As sent, all on the base v6.14x:
+  step O      the overlay as sent (PREDICTION_CONFIRMED, DUE_NOT_MET,
+              no call to handle_break(), the sent main loop)
+  step O+M1   + the serial window (the last 10 parts)
+  step O+M2   + find_moved_part_sampled (15 nodes at random)
+  step O+M3   + evaluate_channels on the new channels only
+  v6.15       O + M1 + M2 + M3
+The ARM, my form:
+  step XA     v6.14x + the DUE_NOT_MET line. The DEDUCED lines and
+              rule 37x stay.
+  step XB     XA + direct lookups (signature, shape, due sighting,
+              lineage). Meant to give the same record.
+  v6.15x      XB + serial and sample: the secondary loop takes what
+              is new, the holders of a part minted now, and 15 held
+              patterns at random; the parts tried are the last 10 and
+              15 others at random; find_moved_part the same way. The
+              engine has its own random generator with a fixed start,
+              so a run can be repeated.
+Machine limits: none set. Each runs once on yggdrasil, 16 specimens
+and 8 pictures. In the comparisons below the DEDUCED,
+PREDICTION_CONFIRMED and DUE_NOT_MET lines and the two counters are
+taken out where the two sides do not both write them.
+
+Step O, against v6.14x
+O1. 21 of 24 records equal. Not equal: regular_flips, sphinx,
+    line_twice.
+O2. The sent code does not record a sighting. It adds 1 to the
+    confirmations of the node and puts the frame in the evidence of
+    the node. regular_flips: const 0 has 26 confirmations (v6.14x:
+    23); frames 22, 26 and 30, each with a flip, are evidence of
+    const 0.
+O3. sphinx goes back to the v6.13 form: 10 channels (v6.14x: 16).
+    The lion node and the human node are exact in 8 frames (v6.14x:
+    10), and each has 8 confirmations (v6.14x: 7). line_twice:
+    5 channels (8); the first node exact in 8 (10), 8
+    confirmations (7).
+O4. DUE_NOT_MET lines: bars 4 (frames 7, 8, 14, 15), tall_bars 2
+    (frames 7, 8), none in any other record.
+
+Step O+M1, against step O
+M1a. 19 of 24 equal. Not equal: the 5 records with a part
+     (irregular_flips, regular_flips, stamps, bars, tall_bars).
+M1b. A part is used one frame after it is minted: the HOLDS_PART
+     and REWRITTEN lines of the patterns that made it come one
+     frame later.
+M1c. bars: the window is in the order minted, not larger first. A
+     figure is matched as two bars. The 6 figure channels stay
+     lists of 16 points. None is a reference to part II. Stored
+     characters rise from 1,326 to about 1,750.
+
+Step O+M2, against step O
+M2a. 24 of 24 equal. No store in the set holds more than 3 nodes,
+     so the sample of 15 takes all of them. The set cannot show
+     what the sample loses.
+M2b. By the code: the sent sample size is taken from the count of
+     all nodes, and the list holds only the standing nodes. With a
+     part or a provisional node in the store, a break with no
+     structure raises an error. It gets a repair. A made-up stream
+     checks the error before the repair.
+
+Step O+M3, against step O
+M3a. 16 of 24 equal. Not equal: the 8 records where a signature
+     reaches 5 sightings (irregular_flips, regular_flips, stamps,
+     bars, tall_bars, line_twice, sphinx, sphinx_uneven).
+M3b. The first 4 channels of such a signature stay
+     OBSERVED_UNKNOWN with counts 1, 2, 3, 4. The later ones keep
+     the count of the frame they came in. regular_flips: 4
+     OBSERVED_UNKNOWN and 4 DETERMINISTIC with counts 5, 6, 7, 8
+     (v6.14x: 8 DETERMINISTIC, count 8). The waiting register
+     gains those 4 channels.
+M3c. The expected frames are the same as in step O.
+
+v6.15 as sent, against v6.14x
+V1. 16 of 24 equal. Not equal: irregular_flips, regular_flips,
+    stamps, bars, tall_bars, line_twice, sphinx, sphinx_uneven.
+V2. No frame has two equal channels. Frames rebuilt are the same
+    as v6.14x in all 24.
+
+The ARM
+XA1. Step XA against v6.14x: 24 of 24 equal with the DUE_NOT_MET
+     lines taken out. DUE_NOT_MET: bars 4, tall_bars 2.
+XB1. Step XB against step XA: 24 of 24 equal, every field.
+XC1. v6.15x against step XB: 24 of 24 equal, every field. No store
+     in the set is larger than the window and the sample.
+
+Time measure (machine; the made-up stream of the v6.14 record:
+zeros, one flipped bit in every frame; 150, 300, 600, 1,200 frames)
+T1. v6.15 as sent is not flat. Its time per frame grows with the
+    frames about as v6.14x does (within 30% at 1,200 frames). The
+    walk over every held pattern stays in the secondary loop, and
+    one line of evaluate_channels still walks every channel.
+T2. v6.15x: the time per frame at 1,200 frames is at most 1.5
+    times the time per frame at 150.
+T3. On that stream, at 600 frames, step XB and v6.15x end with the
+    same store as step XA.
+
+A second made-up stream, "late part" (in no specimen set): 2 empty
+frames, 40 frames with two stamps each at 40 different spacings,
+5 frames with one stamp, 10 empty frames. The part (one stamp) is
+minted at frame 46, after the 40 patterns that hold it two times.
+L1. Step XB (the full walk): all 40 old patterns are rewritten as
+    references in frame 46.
+L2. v6.15x: 10 to 15 of them in frame 46, all 40 by frame 49.
+
+================================================================
+v6.16 (as sent) and v6.16x (ARM) -- written 2026-12-10 13:20,
+before either is built or run
+================================================================
+What the runs try to learn: what the three sent pieces do, and
+what "unobserved means still pending" changes when it is built.
+
+Turtle: "unobserved means still pending. not failed. its a
+different condition. you predict something, and the result is
+different than expected, and it does not translate or limit the
+prediction, it just means that it was diverged from the prediction."
+
+v6.16 = v6.15x + the three pieces as sent:
+  A. the sent overlay: PREDICTION_CONFIRMED; with a sighting due on
+     a root that did not rebuild the frame, the node gets 1
+     confirmation and the frame as evidence; a divergence with a
+     sighting due is logged UNOBSERVED on the channel. Nothing else.
+  B. in focus(), the list of open unknowns is cut to the last 10.
+  C. the specimen complex_mosaic.
+v6.16x = v6.15x + my form:
+  A'. the overlay of v6.15x; the line is named UNOBSERVED and holds
+      the two counts, as sent.
+  P.  pending: a DETERMINISTIC sighting stays due at every step
+      after its last sighting, not only at the first. A sighting
+      that comes a whole number of steps later keeps the channel
+      on its step.
+  B'. focus() reads a count of the open unknowns. No list.
+  C'. complex_mosaic as sent, and a specimen of mine, many_parts.
+Steps: v6.15x + B alone, v6.15x + B' alone, and v6.16x with the
+full walk in the secondary loop (for many_parts).
+Machine limits: none set. Each runs once on yggdrasil.
+
+The 24 records of before (the DEDUCED, PREDICTION_CONFIRMED,
+DUE_NOT_MET and UNOBSERVED lines and the two counters taken out
+where the two sides do not both write them):
+A1. v6.16 against v6.15x: 21 of 24 equal. Not equal:
+    regular_flips, sphinx, line_twice. The sent overlay adds
+    confirmations to nodes: const 0 has 26 (v6.15x: 23) with
+    frames 22, 26, 30 as evidence; the lion node and the human
+    node have 10 (7) with frames 21, 22, 23; the first node of
+    line_twice has 10 (7) with frames 13, 14, 15.
+A2. v6.16: 6 UNOBSERVED lines, at the places of the 6 DUE_NOT_MET
+    lines of v6.15x (bars 7, 8, 14, 15; tall_bars 7, 8).
+A3. Step B alone against v6.15x: 24 of 24 equal, every field. The
+    list is only read as "is there one?". Cutting it changes
+    nothing, and the list is still built from every unknown.
+X1. v6.16x against v6.15x: 22 of 24 equal. Not equal: bars and
+    tall_bars. The last bar stays due in every later frame.
+X2. v6.16x UNOBSERVED lines: bars 11 (frame 7; frames 8 to 15 for
+    the bar; frames 14 and 15 for the figure). tall_bars 9 (frame
+    7; frames 8 to 15). Expected frames that come exactly:
+    tall_bars 1 of 15 (v6.15x: 8). bars 1 of 15 (the same).
+X3. Step B' alone against v6.15x: 24 of 24 equal, every field.
+
+complex_mosaic, as sent (my reading: every frame holds all 15
+patterns at 15 fixed places, the order shuffled in every frame):
+C1. v6.16 and v6.16x: 0 parts. 99 observed unknowns with 99
+    different signatures, each seen once. No DETERMINISTIC channel.
+    100 of 100 frames rebuilt. 99 expected frames, none exact.
+C2. So it does not test the window or the sample. A part is minted
+    only from a whole held pattern that comes at 5 places. No
+    whole frame comes two times.
+
+many_parts (mine: 40 patterns; 200 frames with one pattern each,
+every pattern 5 times; then 40 frames with two patterns each):
+P1. The full-walk step: 40 parts. Each of the 40 two-pattern
+    frames is recorded with both of its parts in the frame it
+    comes.
+P2. v6.16x: 40 parts. In the frame they come, 12 to 20 of the 40
+    two-pattern frames are recorded with both parts. At the end of
+    the stream, 33 to 40.
+P3. v6.16 gives the numbers of v6.16x (the same secondary loop,
+    the same start of the generator).
+
+Skipped step (a made-up stream, in no specimen set: flips at one
+place in frames 2, 6, 10, 14, 18, 22; none in 26; then 30, 34, 38,
+42; 48 frames):
+K1. v6.16: frame 26 is UNOBSERVED. The flips at 30, 34, 38, 42 are
+    not expected. After one skipped step the engine does not expect
+    the flip again.
+K2. v6.16x: frame 26 is UNOBSERVED. The flips at 30, 34, 38, 42
+    are due and come exactly as expected. Frame 46 is UNOBSERVED.
+
+Time (the one-flip stream, 150 to 1,200 frames):
+T1. v6.16x is flat, within 20% of v6.15x per frame at 1,200 frames.
+
+================================================================
+v6.17 (as sent) and v6.17x (ARM) -- written 2026-12-10 13:30,
+before either is built or run
+================================================================
+What the runs try to learn: what the sent UNOBSERVED_SPAN piece
+does on the base v6.16x.
+
+v6.17  = v6.16x + the piece as sent: the three fields in
+         note_channel(), the sent overlay(), the flush at the end
+         of run().
+v6.17x = v6.16x + my form: the overlay of v6.16x stays (the
+         DEDUCED lines, rule 37x, no confirmation added to a
+         node). The UNOBSERVED lines of one sighting are joined
+         into one UNOBSERVED_SPAN line. The span closes when the
+         sighting comes as expected, or when the stream ends, as
+         sent. The line holds the start, the end and the count of
+         steps, and it is written under the channel that was due
+         at the end of the span.
+Machine limits: none set. Each runs once on yggdrasil: 18
+specimens and 8 pictures.
+
+S1. The sent overlay() takes (engine, frame, actual) and reads
+    `closers`, which it does not have. Before any repair it raises
+    a NameError at the first frame that comes exactly as expected
+    with a sighting due. Checked on a made-up stream. It gets a
+    repair: overlay() is given the closers, as in v6.16.
+S2. v6.17 against v6.16x (the DEDUCED, PREDICTION_CONFIRMED,
+    UNOBSERVED and UNOBSERVED_SPAN lines and the two counters taken
+    out): 23 of 26 equal. Not equal: regular_flips, sphinx,
+    line_twice. The sent overlay is the overlay of v6.16 as sent,
+    not of v6.16x: it adds confirmations to nodes again (const 0
+    26, the lion node and the human node 10, the first node of
+    line_twice 10).
+S3. v6.17: no UNOBSERVED line. 3 UNOBSERVED_SPAN lines: bars 2 (the
+    bar, frames 7 to 15, under CH_0; the figure, frames 14 to 15,
+    under CH_6), tall_bars 1 (frames 7 to 15, under CH_0). The
+    name is the first channel of the group, because all three are
+    written by the flush at the end.
+S4. v6.17: the two counts of a divergence are in no line.
+X1. v6.17x against v6.16x (the UNOBSERVED and UNOBSERVED_SPAN lines
+    taken out): 26 of 26 equal.
+X2. v6.17x: 3 UNOBSERVED_SPAN lines in place of 20 UNOBSERVED
+    lines. bars: frames 7 to 15, 9 steps, under CH_5; frames 14 to
+    15, 2 steps, under CH_11. tall_bars: frames 7 to 15, 9 steps,
+    under CH_5.
+
+Made-up streams (in no specimen set):
+K1. Skipped step, v6.17x: one span of 1 step at frame 26, closed
+    when the flip of frame 30 comes as expected; one span of 1
+    step at frame 46, written when the stream ends.
+F1. One flip in every frame, 600 frames, v6.17x: 1 UNOBSERVED_SPAN
+    line (frames 6 to 599, 594 steps) in place of 594 UNOBSERVED
+    lines.
+T1. Time per frame: v6.17x within 10% of v6.16x at 1,200 frames.
+
+================================================================
+v6.18 (as sent) and v6.18x (ARM) -- written 2026-12-10 18:45,
+before either is built or run
+================================================================
+What the runs try to learn: what the sent DEDUCED_SPAN piece does,
+and what "came, moved" against "did not come" gives when it is
+built.
+
+v6.18  = v6.17x + the DEDUCED_SPAN piece as sent. The sent text
+         fits the text of v6.17x; no repair is expected.
+v6.18x = v6.18 + "came, moved". No code came for this piece (the
+         code block of the paste holds only line numbers). My
+         form: when a sighting of a signature comes on a node
+         while that signature has an open run of unobserved steps,
+         the pending sighting has come. The run is closed. If the
+         sighting comes in a frame where it was due and the frame
+         diverged, that frame is taken out of the run and one
+         CAME_MOVED line is written: where it was expected, where
+         it came, the move in bits. No search of the frame: the
+         break step already gives the signature of what came.
+Machine limits: none set. Each runs once on yggdrasil: 18
+specimens and 8 pictures.
+
+S1. v6.18 against v6.17x (the DEDUCED and DEDUCED_SPAN lines taken
+    out): 26 of 26 equal.
+S2. v6.18: 470 DEDUCED_SPAN lines in place of 889 DEDUCED lines.
+    All lines: 2,872 to 2,453. By record: constant 31 to 1,
+    complex_mosaic 99 to 1, many_parts 299 to 185, bars 15 to 7,
+    regular_flips 31 to 17, sphinx 41 to 40, lion_human_horse 45
+    to 44, text_page 15 to 15, true_xor_composed 15 to 15.
+S3. Every DEDUCED_SPAN line opens back into the DEDUCED lines of
+    v6.17x: the same node, the same four values, one per frame
+    from start to end. Nothing is lost.
+X1. v6.18x against v6.18 (the UNOBSERVED_SPAN and CAME_MOVED lines
+    taken out): 26 of 26 equal.
+X2. v6.18x, bars: 2 CAME_MOVED lines. Frame 7, on CH_5: expected at
+    7943, came at 7346, moved by -597. Frame 14, on CH_11: expected
+    at 14528, came at 14768, moved by +240. 2 UNOBSERVED_SPAN
+    lines: frames 8 to 15 (8 steps) and frame 15 (1 step).
+    tall_bars: 1 CAME_MOVED line (frame 7: expected at 7207, came
+    at 7378, moved by +171) and 1 span, frames 8 to 15 (8 steps).
+    No CAME_MOVED line in any other record.
+
+Made-up streams (in no specimen set):
+F1. One flip in every frame, 600 frames, v6.18: the DEDUCED lines
+    are not joined there. 595 DEDUCED_SPAN lines for 599 DEDUCED
+    lines. The name of the due sighting is in the line, and it
+    changes in every frame.
+F2. The same stream, v6.18x: 594 CAME_MOVED lines and no
+    UNOBSERVED_SPAN line (v6.17x: 1 span of 594 steps).
+K1. Skipped step, v6.18x: the same two spans as v6.17x (frame 26,
+    closed by the flip of frame 30 that comes as expected; frame
+    46, written at the end). No CAME_MOVED line.
+T1. Time per frame at 1,200 frames: both within 10% of v6.17x.
